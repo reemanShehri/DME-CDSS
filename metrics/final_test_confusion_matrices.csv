@@ -1,0 +1,4 @@
+Model,TN,FP,FN,TP
+Structured-only,15,5,12,25
+OCT-only,10,10,10,27
+Multimodal,9,11,12,25

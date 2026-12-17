@@ -1,0 +1,5 @@
+case_type,EyeID,patient_id,CI_true,oct_only_prediction,oct_only_probability,target_class,target_layer,heatmap_path,figure_path
+TP,0000-0107R,0000-0107,1,1,0.6962165236473083,1,layer4[-1],/content/drive/MyDrive/DME_Explainable_AI/results/explanations/gradcam_TP_0000-0107R.npy,/content/drive/MyDrive/DME_Explainable_AI/results/figures/gradcam_TP_0000-0107R.png
+TN,0000-0661R,0000-0661,0,0,0.436764657497406,1,layer4[-1],/content/drive/MyDrive/DME_Explainable_AI/results/explanations/gradcam_TN_0000-0661R.npy,/content/drive/MyDrive/DME_Explainable_AI/results/figures/gradcam_TN_0000-0661R.png
+FP,0000-0567L,0000-0567,0,1,0.6210095286369324,1,layer4[-1],/content/drive/MyDrive/DME_Explainable_AI/results/explanations/gradcam_FP_0000-0567L.npy,/content/drive/MyDrive/DME_Explainable_AI/results/figures/gradcam_FP_0000-0567L.png
+FN,0000-0431L,0000-0431,1,0,0.4006229341030121,1,layer4[-1],/content/drive/MyDrive/DME_Explainable_AI/results/explanations/gradcam_FN_0000-0431L.npy,/content/drive/MyDrive/DME_Explainable_AI/results/figures/gradcam_FN_0000-0431L.png

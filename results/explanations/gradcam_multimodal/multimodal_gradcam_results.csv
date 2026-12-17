@@ -1,0 +1,5 @@
+case_type,EyeID,CI_true,multimodal_probability_saved,multimodal_probability_recomputed,probability_abs_difference,gradcam_path
+TP,0000-0107R,1,0.550199568271637,0.5501017570495605,9.781122207641602e-05,/content/drive/MyDrive/DME_Explainable_AI/results/explanations/gradcam_multimodal/0000-0107R_multimodal_gradcam.npy
+TN,0000-0661R,0,0.4873836636543274,0.48740172386169434,1.806020736694336e-05,/content/drive/MyDrive/DME_Explainable_AI/results/explanations/gradcam_multimodal/0000-0661R_multimodal_gradcam.npy
+FP,0000-0567L,0,0.5413709878921509,0.5413631200790405,7.867813110351562e-06,/content/drive/MyDrive/DME_Explainable_AI/results/explanations/gradcam_multimodal/0000-0567L_multimodal_gradcam.npy
+FN,0000-0431L,1,0.4513888359069824,0.45135870575904846,3.013014793395996e-05,/content/drive/MyDrive/DME_Explainable_AI/results/explanations/gradcam_multimodal/0000-0431L_multimodal_gradcam.npy
