@@ -2,6 +2,7 @@
 import os
 import pandas as pd
 import streamlit as st
+import matplotlib.pyplot as plt
 from PIL import Image
 
 Image.MAX_IMAGE_PIXELS = None
@@ -9,6 +10,7 @@ Image.MAX_IMAGE_PIXELS = None
 import config
 from model_loader import load_models
 from inference import predict_structured, predict_oct, predict_multimodal
+from explain import explain_eye, contribution_chart
 
 BASE_DIR = os.path.dirname(__file__)
 RESULTS_DIR = os.path.join(BASE_DIR, "results")
@@ -22,8 +24,8 @@ MANIFEST_PATH = os.path.join(PROCESSED_DIR, "baseline_oct_manifest.csv")
 SPLIT_PATH = os.path.join(PROCESSED_DIR, "eye_split_manifest.csv")
 
 # Replace these with the real meaning of the codes in your dataset.
-GENDER_LABELS = {1: "Male", 2: "Female"}
-ANTIVEGF_LABELS = {1: "Anti-VEGF 1", 2: "Anti-VEGF 2", 3: "Anti-VEGF 3"}
+GENDER_LABELS = {1: "Code 1", 2: "Code 2"}
+ANTIVEGF_LABELS = {1: "Category 1", 2: "Category 2", 3: "Category 3"}
 PRESENCE_LABELS = {0: "Absent", 1: "Present"}
 
 st.set_page_config(
@@ -46,10 +48,10 @@ MODE = st.session_state.get("appearance", _default_mode)
 
 PALETTES = {
     "Light": dict(bg="#F6F8FA", surface="#E8EEF3", text="#17212B", muted="#5B6B78",
-                  border="#CBD5DD", accent="#1F6F8B", on_accent="#FFFFFF", chart_filter="none"),
+                  border="#CBD5DD", accent="#1F6F8B", on_accent="#FFFFFF", chart_filter="none", dark=False),
     "Dark": dict(bg="#0F171E", surface="#17232D", text="#E3EAF0", muted="#9FB0BD",
                  border="#2B3A46", accent="#6BBBD6", on_accent="#0F171E",
-                 chart_filter="invert(0.9) hue-rotate(180deg)"),
+                 chart_filter="invert(0.9) hue-rotate(180deg)", dark=True),
 }
 P = PALETTES.get(MODE, PALETTES["Light"])
 
@@ -107,10 +109,11 @@ button[kind="secondary"] { background-color: %(surface)s; color: %(text)s; borde
 [data-testid="stVegaLiteChart"] { filter: %(chart_filter)s; }
 
 /* Accent */
-.stTabs [data-baseweb="tab-list"] { gap: 4px; }
-.stTabs [data-baseweb="tab"] { padding: 8px 16px; }
-.stTabs [aria-selected="true"] { color: %(accent)s; }
-.stTabs [data-baseweb="tab-highlight"] { background-color: %(accent)s; }
+[data-baseweb="tab-list"] { gap: 4px; }
+button[data-baseweb="tab"] { padding: 8px 16px; }
+button[data-baseweb="tab"][aria-selected="true"] { color: %(accent)s; }
+button[data-baseweb="tab"]:focus-visible { outline: 2px solid %(accent)s; outline-offset: -2px; box-shadow: none; }
+[data-baseweb="tab-highlight"] { background-color: %(accent)s !important; }
 button[kind="primary"], button[kind="primaryFormSubmit"] {
     background-color: %(accent)s; border-color: %(accent)s; color: %(on_accent)s;
 }
@@ -125,7 +128,7 @@ button[kind="primary"], button[kind="primaryFormSubmit"] {
 .result-class { font-size: 1.6rem; font-weight: 600; margin: 2px 0 8px 0; }
 .result-note { font-size: 0.85rem; opacity: 0.75; }
 </style>
-""" % P
+""" % {k: v for k, v in P.items() if k != "dark"}
 
 st.markdown(CSS, unsafe_allow_html=True)
 
@@ -311,6 +314,7 @@ with tab2:
         else:
             try:
                 image = Image.open(uploaded_file)
+                image.load()
                 values = {
                     "age": age if age_avail else float("nan"),
                     "preva": preva if preva_avail else float("nan"),
@@ -319,38 +323,44 @@ with tab2:
                     "preirf": preirf, "presrf": presrf,
                     "preped": preped, "prehrf": prehrf,
                 }
-
-                with st.spinner("Running models..."):
+                with st.spinner("Running models and generating explanations for this eye..."):
                     res_struct = predict_structured(models["rf"], models["preprocessor"], values)
                     res_oct = predict_oct(models["oct"], image)
                     res_mm = predict_multimodal(models["multimodal"], models["preprocessor"], image, values)
-
-                st.divider()
-                st.markdown("#### Results")
-
-                classes = {res_struct["class"], res_oct["class"], res_mm["class"]}
-                if len(classes) == 1:
-                    st.success(f"All three models predict CI = {classes.pop()}.", icon=":material/check_circle:")
-                else:
-                    st.warning("The models disagree. Interpret this case with extra caution.",
-                               icon=":material/warning:")
-
-                r1, r2, r3 = st.columns(3)
-                render_result(r1, "Structured model", res_struct, config.THRESHOLD_STRUCTURED,
-                              "Uses clinical variables only.")
-                render_result(r2, "OCT model", res_oct, config.THRESHOLD_OCT,
-                              "Uses the uploaded image only.")
-                render_result(r3, "Multimodal model", res_mm, config.THRESHOLD_MULTIMODAL,
-                              "Combines the image and clinical variables.")
-
-                img_col, sum_col = st.columns([1, 2])
-                with img_col:
-                    st.image(image, caption="Uploaded OCT image", width="stretch")
-                with sum_col:
-                    st.markdown("**Inputs used**")
-                    show_df(pd.DataFrame([values]).T.rename(columns={0: "Value"}), index=True)
+                    explanations = explain_eye(models, image, values)
+                # Kept in session_state so the results survive reruns (e.g. switching Light/Dark).
+                st.session_state["pred"] = {
+                    "image": image, "values": values,
+                    "structured": res_struct, "oct": res_oct, "multimodal": res_mm,
+                    "explain": explanations,
+                }
             except Exception as e:
                 st.error(f"Prediction failed: {e}", icon=":material/error:")
+
+    pred = st.session_state.get("pred")
+    if pred:
+        st.divider()
+        st.markdown("#### Results")
+        res_struct, res_oct, res_mm = pred["structured"], pred["oct"], pred["multimodal"]
+
+        classes = {res_struct["class"], res_oct["class"], res_mm["class"]}
+        if len(classes) == 1:
+            st.success(f"All three models predict CI = {next(iter(classes))}.", icon=":material/check_circle:")
+        else:
+            st.warning("The models disagree. Interpret this case with extra caution.", icon=":material/warning:")
+
+        r1, r2, r3 = st.columns(3)
+        render_result(r1, "Structured model", res_struct, config.THRESHOLD_STRUCTURED, "Uses clinical variables only.")
+        render_result(r2, "OCT model", res_oct, config.THRESHOLD_OCT, "Uses the uploaded image only.")
+        render_result(r3, "Multimodal model", res_mm, config.THRESHOLD_MULTIMODAL, "Combines the image and clinical variables.")
+
+        img_col, sum_col = st.columns([1, 2])
+        with img_col:
+            st.image(pred["image"], caption="Uploaded OCT image", width="stretch")
+        with sum_col:
+            st.markdown("**Inputs used**")
+            show_df(pd.DataFrame([pred["values"]]).T.rename(columns={0: "Value"}), index=True)
+        st.caption("Open the Explainability tab to see why the models gave these predictions for this eye.")
 
 # ============ TAB 3: Model comparison ============
 with tab3:
@@ -412,62 +422,132 @@ def show_table(path, title):
             st.warning("File not found.")
 
 
-with tab4:
-    st.subheader("Saved explanations")
-    notice("These are research explanations saved from the study. They are not generated for a newly uploaded eye.",
-           caution=True)
+def render_eye_explanations(pred):
+    ex = pred["explain"]
+    values = pred["values"]
+    notice("Computed for the eye you just entered and its uploaded image. "
+           "These explain how the models behave on this input. They do not establish clinical causation.")
 
-    t_gc, t_shap, t_tables, t_mm = st.tabs(["Grad-CAM (OCT)", "SHAP plots", "SHAP tables", "Multimodal"])
+    e_struct, e_oct, e_mm = st.tabs(["Structured model (SHAP)", "OCT model (Grad-CAM)", "Multimodal model"])
 
-    with t_gc:
-        st.caption("Regions of the OCT image that most influenced the OCT model, for one example of each outcome type.")
-        gradcam_files = [
-            "gradcam_TP_0000-0107R.png",
-            "gradcam_TN_0000-0661R.png",
-            "gradcam_FP_0000-0567L.png",
-            "gradcam_FN_0000-0431L.png",
-        ]
-        cols = st.columns(2)
-        for idx, fname in enumerate(gradcam_files):
-            fpath = os.path.join(FIGURES_DIR, fname)
-            if os.path.exists(fpath):
-                with cols[idx % 2]:
-                    safe_image(fpath, gradcam_caption(fname))
-
-    with t_shap:
-        st.caption("How each clinical variable pushes the structured model's prediction.")
-        shap_figs = {
-            "shap_structured_summary.png": "Summary",
-            "shap_structured_beeswarm.png": "Beeswarm",
-            "shap_structured_importance_bar.png": "Feature importance",
-            "shap_dependence_numeric_preva.png": "Dependence: PreVA",
-            "shap_dependence_numeric_precst.png": "Dependence: PreCST",
-            "shap_dependence_binary_prehrf.png": "Dependence: PreHRF",
-        }
-        cols = st.columns(2)
-        i = 0
-        for fname, caption in shap_figs.items():
-            fpath = os.path.join(FIGURES_DIR, fname)
-            if os.path.exists(fpath):
-                with cols[i % 2]:
-                    safe_image(fpath, caption)
-                i += 1
-
-    with t_tables:
-        show_table(os.path.join(EXPLANATIONS_DIR, "shap_structured_feature_importance.csv"),
-                   "Structured model: SHAP feature importance")
-        show_table(os.path.join(EXPLANATIONS_DIR, "multimodal_clinical_shap_summary.csv"),
-                   "Multimodal model: clinical SHAP summary")
-        show_table(os.path.join(EXPLANATIONS_DIR, "shap_selected_features_dependence_data.csv"),
-           "SHAP selected feature dependence data")
-
-    with t_mm:
-        mm_dir = os.path.join(FIGURES_DIR, "gradcam_multimodal")
-        if os.path.isdir(mm_dir):
-            files = [f for f in sorted(os.listdir(mm_dir)) if f.lower().endswith((".png", ".jpg", ".jpeg"))]
-            cols = st.columns(2)
-            for i, fname in enumerate(files):
-                with cols[i % 2]:
-                    safe_image(os.path.join(mm_dir, fname), os.path.splitext(fname)[0])
+    with e_struct:
+        d = ex["shap"]
+        if "error" in d:
+            st.warning(d["error"], icon=":material/warning:")
         else:
-            st.info("No multimodal Grad-CAM artifacts found.")
+            st.markdown("**How each variable moved the structured model's prediction**")
+            st.caption("SHAP values in probability units. Orange pushes towards CI = 1, blue towards CI = 0. "
+                       f"Starting from the average prediction ({d['base']:.3f}), the contributions add up to "
+                       f"P(CI = 1) = {d['probability']:.3f}.")
+            fig = contribution_chart(d["labels"], d["contrib"], P, "Contribution to P(CI = 1)")
+            st.pyplot(fig)
+            plt.close(fig)
+            with st.expander("Show all values"):
+                tbl = pd.DataFrame({"Feature": d["labels"], "SHAP": [round(c, 4) for c in d["contrib"]]})
+                tbl = tbl.reindex(tbl["SHAP"].abs().sort_values(ascending=False).index)
+                show_df(tbl)
+
+    with e_oct:
+        d = ex["gradcam_oct"]
+        if "error" in d:
+            st.warning(d["error"], icon=":material/warning:")
+        else:
+            c1, c2 = st.columns(2)
+            c1.image(pred["image"], caption="Uploaded OCT image", width="stretch")
+            c2.image(d["overlay"], caption="Grad-CAM for CI = 1", width="stretch")
+            st.caption("Warmer colors mark regions that raised the OCT model's CI = 1 score. "
+                       "Grad-CAM is a coarse localization (about a 7 x 7 grid), not a segmentation of lesions.")
+
+    with e_mm:
+        d1, d2 = ex["gradcam_mm"], ex["ablation"]
+        left, right = st.columns(2)
+        with left:
+            st.markdown("**Image branch (Grad-CAM)**")
+            if "error" in d1:
+                st.warning(d1["error"], icon=":material/warning:")
+            else:
+                st.image(d1["overlay"], caption="Grad-CAM for CI = 1 (multimodal model)", width="stretch")
+        with right:
+            st.markdown("**Clinical branch (feature ablation)**")
+            if "error" in d2:
+                st.warning(d2["error"], icon=":material/warning:")
+            else:
+                st.caption("Change in P(CI = 1) when a variable is replaced by a neutral reference value. "
+                           "This is an approximation, not SHAP. "
+                           f"Multimodal P(CI = 1) = {d2['probability']:.3f}.")
+                fig = contribution_chart(d2["labels"], d2["contrib"], P, "Change in P(CI = 1)")
+                st.pyplot(fig)
+                plt.close(fig)
+
+
+with tab4:
+    sec_eye, sec_saved = st.tabs(["This eye", "Study-level (saved)"])
+
+    with sec_eye:
+        st.subheader("Explanations for the current eye")
+        _pred = st.session_state.get("pred")
+        if _pred and "explain" in _pred:
+            render_eye_explanations(_pred)
+        else:
+            st.info("Run a prediction in the New eye prediction tab first. The explanations for that eye will appear here.",
+                    icon=":material/info:")
+
+    with sec_saved:
+        st.subheader("Saved study explanations")
+        notice("These are research explanations saved from the study. They are not generated for a newly uploaded eye.",
+               caution=True)
+
+        t_gc, t_shap, t_tables, t_mm = st.tabs(["Grad-CAM (OCT)", "SHAP plots", "SHAP tables", "Multimodal"])
+
+        with t_gc:
+            st.caption("Regions of the OCT image that most influenced the OCT model, for one example of each outcome type.")
+            gradcam_files = [
+                "gradcam_TP_0000-0107R.png",
+                "gradcam_TN_0000-0661R.png",
+                "gradcam_FP_0000-0567L.png",
+                "gradcam_FN_0000-0431L.png",
+            ]
+            cols = st.columns(2)
+            for idx, fname in enumerate(gradcam_files):
+                fpath = os.path.join(FIGURES_DIR, fname)
+                if os.path.exists(fpath):
+                    with cols[idx % 2]:
+                        safe_image(fpath, gradcam_caption(fname))
+
+        with t_shap:
+            st.caption("How each clinical variable pushes the structured model's prediction.")
+            shap_figs = {
+                "shap_structured_summary.png": "Summary",
+                "shap_structured_beeswarm.png": "Beeswarm",
+                "shap_structured_importance_bar.png": "Feature importance",
+                "shap_dependence_numeric_preva.png": "Dependence: PreVA",
+                "shap_dependence_numeric_precst.png": "Dependence: PreCST",
+                "shap_dependence_binary_prehrf.png": "Dependence: PreHRF",
+            }
+            cols = st.columns(2)
+            i = 0
+            for fname, caption in shap_figs.items():
+                fpath = os.path.join(FIGURES_DIR, fname)
+                if os.path.exists(fpath):
+                    with cols[i % 2]:
+                        safe_image(fpath, caption)
+                    i += 1
+
+        with t_tables:
+            show_table(os.path.join(EXPLANATIONS_DIR, "shap_structured_feature_importance.csv"),
+                       "Structured model: SHAP feature importance")
+            show_table(os.path.join(EXPLANATIONS_DIR, "multimodal_clinical_shap_summary.csv"),
+                       "Multimodal model: clinical SHAP summary")
+            show_table(os.path.join(EXPLANATIONS_DIR, "shap_selected_features_dependence_data.csv"),
+                       "SHAP selected feature dependence data")
+
+        with t_mm:
+            mm_dir = os.path.join(FIGURES_DIR, "gradcam_multimodal")
+            if os.path.isdir(mm_dir):
+                files = [f for f in sorted(os.listdir(mm_dir)) if f.lower().endswith((".png", ".jpg", ".jpeg"))]
+                cols = st.columns(2)
+                for i, fname in enumerate(files):
+                    with cols[i % 2]:
+                        safe_image(os.path.join(mm_dir, fname), os.path.splitext(fname)[0])
+            else:
+                st.info("No multimodal Grad-CAM artifacts found.")
