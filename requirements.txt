@@ -7,3 +7,5 @@ torch
 torchvision
 Pillow
 huggingface_hub
+matplotlib
+shap
